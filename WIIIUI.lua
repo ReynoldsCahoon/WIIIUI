@@ -1853,6 +1853,55 @@ function ModifyPlayerPortrait()
 	
 	PortraitBackground:SetWidth(wc3UI_Options.uiScale*0.35)
 	PortraitBackground:SetHeight(wc3UI_Options.uiScale*0.35 + 20)
+
+	WIIIUI_PlacePortraitButton() -- HoT: keep the click button over the moved portrait
+end
+
+-- HoT: TargetUnit is protected, so targeting yourself from the portrait's OnMouseDown was blocked
+-- ("WIIIUI has been blocked from an action only available to the Blizzard UI"). A secure unit button
+-- over the portrait does it instead: left click targets you, right click opens the player menu.
+-- The portrait is anchored to a texture (the minimap art), and a secure button anchored into that
+-- chain gets no position, so the button is placed on UIParent at the portrait's screen coordinates.
+function WIIIUI_PlacePortraitButton()
+	if(not PortraitCustom)then
+		return
+	end
+	if(not WIIIUI_PortraitButtonPlacer)then
+		local placer = CreateFrame("Frame", "WIIIUI_PortraitButtonPlacer", UIParent)
+		placer:RegisterEvent("PLAYER_REGEN_ENABLED")
+		placer:RegisterEvent("UI_SCALE_CHANGED")
+		placer:RegisterEvent("DISPLAY_SIZE_CHANGED")
+		placer:SetScript("OnEvent", function()
+			WIIIUI_PlacePortraitButton()
+		end)
+	end
+	-- Wait for a frame with a position (the portrait's is only known after the next layout pass),
+	-- and for the end of combat (a secure button can't be created or moved in combat).
+	WIIIUI_PortraitButtonPlacer:SetScript("OnUpdate", function(self)
+		local left, bottom = PortraitCustom:GetLeft(), PortraitCustom:GetBottom()
+		if(not left or InCombatLockdown())then
+			return
+		end
+		self:SetScript("OnUpdate", nil)
+
+		local button = WIIIUI_PortraitButton
+		if(not button)then
+			button = CreateFrame("Button", "WIIIUI_PortraitButton", UIParent, "SecureUnitButtonTemplate")
+			button:EnableMouse(true)
+			button:RegisterForClicks("AnyUp")
+			button:SetAttribute("unit", "player")
+			button:SetAttribute("*type1", "target")
+			button:SetAttribute("*type2", "menu")
+			button.menu = function()
+				ToggleDropDownMenu(1, nil, PlayerFrameDropDown, "PortraitCustom", 0, 27)
+			end
+		end
+		local scale = PortraitCustom:GetEffectiveScale() / button:GetEffectiveScale()
+		button:ClearAllPoints()
+		button:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left * scale, bottom * scale)
+		button:SetWidth(PortraitCustom:GetWidth() * scale)
+		button:SetHeight(PortraitCustom:GetHeight() * scale)
+	end)
 end
 
 function AlignMinimap(repositionMinimap)
@@ -2040,10 +2089,11 @@ function AlignPortrait()
 
 		if(arg1 == "RightButton")then
 			ToggleDropDownMenu(1, nil, PlayerFrameDropDown, "PortraitCustom", 0, 27)
-		elseif(arg1 == "LeftButton")then
-			TargetUnit("player")
+		-- HoT: left click (target yourself) is handled by WIIIUI_PortraitButton; TargetUnit is protected
 		end
 	end)
+
+	WIIIUI_PlacePortraitButton() -- HoT: the minimap art the portrait hangs from may have moved
 end
 
 function UIHideFix()
