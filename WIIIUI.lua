@@ -1957,6 +1957,22 @@ function AlignBuffFrame()
 		local tempEnchantCount = 0
 		local spacing = 35
 
+		-- HoT: on 3.3.5 every buff, debuff and weapon enchant is laid out from ConsolidatedBuffs, which
+		-- Blizzard keeps 180px from the right edge to clear the minimap. Our minimap is bottom left, so
+		-- move it into the corner (below the GM ticket status when that is shown, as Blizzard does).
+		if(ConsolidatedBuffs)then
+			if(not wc3UI_Options.buffTopRight)then
+				return
+			end
+			local y = -10
+			if(TicketStatusFrame and TicketStatusFrame:IsShown())then
+				y = -TicketStatusFrame:GetHeight()
+			end
+			ConsolidatedBuffs:ClearAllPoints()
+			ConsolidatedBuffs:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -10, y)
+			return
+		end
+
 		if(TempEnchant1:IsVisible())then
 			tempEnchantCount = tempEnchantCount + 1
 			TempEnchant1:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -10, -10)
@@ -1972,6 +1988,17 @@ function AlignBuffFrame()
 			BuffButton16:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -10, -100)
 		end
 
+	end
+
+	-- HoT: Blizzard's GM ticket status frame moves ConsolidatedBuffs back when it shows or hides
+	if(ConsolidatedBuffs and not WIIIUI_buffHooked)then
+		WIIIUI_buffHooked = true
+		if(TicketStatusFrame_OnShow)then
+			hooksecurefunc("TicketStatusFrame_OnShow", Aligner)
+		end
+		if(TicketStatusFrame_OnHide)then
+			hooksecurefunc("TicketStatusFrame_OnHide", Aligner)
+		end
 	end
 
 	TempEnchant1:SetScript("OnShow", function()
