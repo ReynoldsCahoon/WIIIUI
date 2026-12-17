@@ -3,6 +3,14 @@ local _G, _ = _G or getfenv()
 BINDING_HEADER_WC3HEADER = "Warcraft III - UI"
 MAX_LEVEL = 80
 
+-- HoT: XP earns talent levels; HoT decides whether XP can still be earned with CanGainTalentXP()
+function WIIIUI_XPMaxed()
+	if CanGainTalentXP then
+		return not CanGainTalentXP()
+	end
+	return UnitLevel("player") == MAX_LEVEL
+end
+
 local currentCustomFrameNames = {}
 
 local customActionButtons={
@@ -1654,12 +1662,13 @@ function CheckIfInForm()
 	local foundShapeshift
 	local iconWeapon, iconArmor, iconName
 
-	if(UnitClass("player") == "Druid") then		
+	-- HoT: classless, any player can have these forms; check every stance slot (up to 15)
+	do
 
-		for counter = 1, 10, 1 do
+		for counter = 1, (NUM_SHAPESHIFT_SLOTS or 10), 1 do
 			icon, name, active, castable = GetShapeshiftFormInfo(counter);
 			if(name == nil)then
-				return false
+				break -- HoT: was return false; fall through to the Ghost Wolf check
 			end
 
 			foundShapeshift = false
@@ -1708,7 +1717,7 @@ function CheckIfInForm()
 		end
 	end
 
-	if(UnitClass("player") == "Shaman") then
+	do -- HoT: classless, anyone can have Ghost Wolf
 
 		-- check if ghost wolf buff is up
 		for counter = 1, 40, 1 do
@@ -2040,12 +2049,13 @@ function AlignHealthMana()
 	PlayerFrameHealthBar:SetParent(UIParent)
 	PlayerFrameManaBar:SetParent(UIParent)
 
+	-- HoT: three bars (health, mana, Focus) share the space the two bars had
 	PlayerFrameHealthBar:ClearAllPoints()
-	PlayerFrameHealthBar:SetPoint("BOTTOMLEFT", minimapFrame, "BOTTOMRIGHT", wc3UI_Options.uiScale*-0.147, wc3UI_Options.uiScale*0.07)
+	PlayerFrameHealthBar:SetPoint("BOTTOMLEFT", minimapFrame, "BOTTOMRIGHT", wc3UI_Options.uiScale*-0.147, wc3UI_Options.uiScale*0.076)
 	PlayerFrameHealthBar:SetFrameStrata("LOW")
 	PlayerFrameHealthBar:SetFrameLevel(2)
 	PlayerFrameHealthBar:SetWidth(wc3UI_Options.uiScale*0.27)
-	PlayerFrameHealthBar:SetHeight(wc3UI_Options.uiScale*0.03)
+	PlayerFrameHealthBar:SetHeight(wc3UI_Options.uiScale*0.024)
 	
 	barTextFrame:SetFrameLevel(5)
 	barTextFrame:SetFrameStrata("LOW")
@@ -2063,11 +2073,64 @@ function AlignHealthMana()
 	end
 		
 	PlayerFrameManaBar:ClearAllPoints()
-	PlayerFrameManaBar:SetPoint("BOTTOMLEFT", minimapFrame, "BOTTOMRIGHT", wc3UI_Options.uiScale*-0.147, wc3UI_Options.uiScale*0.02)
+	PlayerFrameManaBar:SetPoint("BOTTOMLEFT", minimapFrame, "BOTTOMRIGHT", wc3UI_Options.uiScale*-0.147, wc3UI_Options.uiScale*0.048)
 	PlayerFrameManaBar:SetFrameStrata("LOW")
 	PlayerFrameManaBar:SetFrameLevel(4)
 	PlayerFrameManaBar:SetWidth(wc3UI_Options.uiScale*0.27)
-	PlayerFrameManaBar:SetHeight(wc3UI_Options.uiScale*0.03)
+	PlayerFrameManaBar:SetHeight(wc3UI_Options.uiScale*0.024)
+
+	-- HoT: place HoT's Focus bar (power type 2) under the mana bar. It stays a child of PlayerFrame:
+	-- its update code reads PlayerFrame.unit, and PlayerFrame itself is left behind, invisible, at the
+	-- top left, which is where the bar was floating before.
+	if(PlayerFrameFocusBar)then
+		PlayerFrameFocusBar:ClearAllPoints()
+		PlayerFrameFocusBar:SetPoint("BOTTOMLEFT", minimapFrame, "BOTTOMRIGHT", wc3UI_Options.uiScale*-0.147, wc3UI_Options.uiScale*0.02)
+		PlayerFrameFocusBar:SetFrameStrata("LOW")
+		PlayerFrameFocusBar:SetWidth(wc3UI_Options.uiScale*0.27)
+		PlayerFrameFocusBar:SetHeight(wc3UI_Options.uiScale*0.024)
+		if(PlayerFrameFocusBarText)then
+			PlayerFrameFocusBarText:ClearAllPoints()
+			PlayerFrameFocusBarText:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, -300)
+		end
+
+		if(not WIIIUI_FocusTextFrame)then
+			WIIIUI_FocusTextFrame = CreateFrame("Frame", "WIIIUI_FocusTextFrame", PlayerFrameFocusBar)
+			WIIIUI_FocusTextFrame:SetAllPoints(PlayerFrameFocusBar)
+			WIIIUI_FocusText = WIIIUI_FocusTextFrame:CreateFontString("WIIIUI_FocusText", "OVERLAY")
+			WIIIUI_FocusText:SetPoint("CENTER", PlayerFrameFocusBar, 0, 0)
+			WIIIUI_FocusText:SetTextColor(WIIIUI_PowerText:GetTextColor())
+			WIIIUI_FocusText:SetShadowOffset(WIIIUI_PowerText:GetShadowOffset())
+
+			local function UpdateFocusText()
+				local focus, focusMax = UnitPower("player", 2), UnitPowerMax("player", 2)
+				if(wc3UI_Options.PowerPercent)then
+					if(focusMax > 0)then
+						WIIIUI_FocusText:SetText(string.format("%.0f%%", focus / focusMax * 100))
+					else
+						WIIIUI_FocusText:SetText("")
+					end
+				else
+					WIIIUI_FocusText:SetText(focus.." / "..focusMax)
+				end
+			end
+			WIIIUI_UpdateFocusText = UpdateFocusText
+			WIIIUI_FocusTextFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+			WIIIUI_FocusTextFrame:RegisterEvent("UNIT_FOCUS")
+			WIIIUI_FocusTextFrame:RegisterEvent("UNIT_MAXFOCUS")
+			WIIIUI_FocusTextFrame:SetScript("OnEvent", function(self, event, unit)
+				if(event == "PLAYER_ENTERING_WORLD" or unit == "player")then
+					UpdateFocusText()
+				end
+			end)
+
+			-- HoT's Focus bar swaps the stock player frame art back in when it is shown or hidden
+			-- (right-click menu "Toggle Focus bar"); keep it blank like the rest of PlayerFrame.
+			PlayerFrameFocusBar:HookScript("OnShow", function() PlayerFrameTexture:SetTexture("") end)
+			PlayerFrameFocusBar:HookScript("OnHide", function() PlayerFrameTexture:SetTexture("") end)
+		end
+		WIIIUI_FocusText:SetFont("Interface\\AddOns\\WIIIUI\\art\\other\\fonts\\blq55.TTF", 9, "")
+		WIIIUI_UpdateFocusText()
+	end
 
 	WIIIUI_PowerText:ClearAllPoints()
 	WIIIUI_PowerText:SetPoint("CENTER", PlayerFrameManaBar, 0, 0)
@@ -2172,11 +2235,10 @@ function AlignXPBar()
 	xpProgBar:SetPoint("CENTER", xpBarMiddle, "CENTER", 0, wc3UI_Options.uiScale*0.0)
 	xpProgBar:SetHeight(wc3UI_Options.uiScale*0.083)
 
-	if(UnitXP("player") == 0) then
+	if(WIIIUI_XPMaxed()) then -- HoT: full bar once no more talent XP can be earned
+		xpProgBar:SetWidth(xpProgBarMax)
+	elseif(UnitXP("player") == 0) then
 		xpProgBar:SetWidth(1)
-		if(UnitLevel("player") == MAX_LEVEL) then
-			xpProgBar:SetWidth(xpProgBarMax)
-		end
 	else
 		if(UnitXP("player") == UnitXPMax("player"))then
 			xpProgBar:SetWidth(1)
@@ -2190,11 +2252,10 @@ function AlignXPBar()
 	MainMenuBarMaxLevelBar:Hide()
 	
 	xpBarMainFrame:SetScript('OnEvent', function()
-		if(UnitXP("player") == 0) then
+		if(WIIIUI_XPMaxed()) then -- HoT: full bar once no more talent XP can be earned
+			xpProgBar:SetWidth(xpProgBarMax)
+		elseif(UnitXP("player") == 0) then
 			xpProgBar:SetWidth( 1 )
-			if(UnitLevel("player") == MAX_LEVEL) then
-				xpProgBar:SetWidth(xpProgBarMax)
-			end
 		else
 			xpProgBar:SetWidth( xpProgBarMax * ( UnitXP("player")/UnitXPMax("player") ) )
 		end
@@ -2213,7 +2274,7 @@ function AlignXPBar()
 				if(wc3UI_Options.hideMicroButtons)then
 					TalentMicroButton:Hide()
 				else
-					if(UnitLevel("player") >= 10)then
+					if(HasUnlockedTalentsAndOtherMenuOptions or UnitLevel("player") >= 10)then -- HoT: see AlignMicroButtons
 						TalentMicroButton:Show()
 						AlignMicroButtons()
 					end
@@ -2244,6 +2305,8 @@ function AlignXPBar()
 	xpBarMainFrame:RegisterEvent("PLAYER_XP_UPDATE")
 	xpBarMainFrame:RegisterEvent("PLAYER_LEVEL_UP")
 	xpBarMainFrame:RegisterEvent("UPDATE_EXHAUSTION")
+	xpBarMainFrame:RegisterEvent("HOT_TALENT_LEVEL") -- HoT: talent level changes decide the XP bar
+	xpBarMainFrame:RegisterEvent("HOT_TALENT_SMALL_CACHE")
 
 	xpProgBarRested:SetPoint("CENTER", xpBarMiddle, "CENTER", 0, wc3UI_Options.uiScale*0.0)
 	xpProgBarRested:SetHeight(wc3UI_Options.uiScale*0.083)
@@ -2490,7 +2553,9 @@ function AlignArmorFrame()
 	armorText:SetJustifyV("TOP")
 	armorText:SetPoint("BOTTOMLEFT", armorIconFrame, "TOPLEFT", wc3UI_Options.uiScale*0.14, wc3UI_Options.uiScale*-0.065)
 	base, effectiveArmor, armor, posBuff, negBuff = UnitArmor("player");
-	if( UnitLevel("player") < 60 ) then
+	if( TrueLevel and PaperDollFrame_GetArmorReduction ) then -- HoT: same armor % as HoT's character window (UnitLevel is item level)
+		dr = PaperDollFrame_GetArmorReduction(effectiveArmor, TrueLevel("player")) / 100
+	elseif( UnitLevel("player") < 60 ) then
 		dr = effectiveArmor / (effectiveArmor + 400 + 85 * UnitLevel("player"))
 	else
 		dr = effectiveArmor / (effectiveArmor + 400 + 85 * (UnitLevel("player") + 4.5 * (59 - 59)))
@@ -2511,7 +2576,9 @@ function AlignArmorFrame()
 			if(event == "UNIT_RESISTANCES" or event == "UNIT_INVENTORY_CHANGED") then
 
 				base, effectiveArmor, armor, posBuff, negBuff = UnitArmor("player");
-				if( UnitLevel("player") < 60 ) then
+				if( TrueLevel and PaperDollFrame_GetArmorReduction ) then -- HoT: same armor % as HoT's character window
+					dr = PaperDollFrame_GetArmorReduction(effectiveArmor, TrueLevel("player")) / 100
+				elseif( UnitLevel("player") < 60 ) then
 					dr = effectiveArmor / (effectiveArmor + 400 + 85 * UnitLevel("player"))
 				else
 					-- Saved for future references, doesn't calculate correctly but the one below this one does.
@@ -3150,11 +3217,12 @@ function AlignMicroButtons()
 		'HelpMicroButton',
 		'MainMenuMicroButton',
 		'LFDMicroButton',
-		'PVPMicroButton',
+		-- 'PVPMicroButton', -- HoT: PvP button is hidden on HoT; Gem Sockets takes its slot (fixed 10-slot layout)
 		'SocialsMicroButton',
 		'QuestLogMicroButton',
 		'AchievementMicroButton',
 		'TalentMicroButton',
+		'GemSocketMicroButton', -- HoT: Gem Sockets, after the Spellbook in HoT's order (this list runs right to left)
 		'SpellbookMicroButton',
 		'CharacterMicroButton',
 	}
@@ -3186,7 +3254,9 @@ function AlignMicroButtons()
 	for i=0, 9, 1 do
 		microButton = _G[microButtons[i+1]]
 		
-		if(UnitLevel("player") < 10 and microButton:GetName() == "TalentMicroButton" ) then
+		-- HoT: Talents never get skipped: UnitLevel is the item level, and HoT shows the button
+		-- (disabled until the intro quest unlocks it) itself
+		if(not HasUnlockedTalentsAndOtherMenuOptions and UnitLevel("player") < 10 and microButton:GetName() == "TalentMicroButton" ) then
 			talentTime = 0
 			TalentMicroButton:SetScript("OnUpdate", function()
 				
@@ -3214,6 +3284,17 @@ function AlignMicroButtons()
 			microButton:Show()
 		end
 		
+	end
+
+	-- HoT: HoT's VehicleMenuBar_MoveMicroButtons moves every micro button (Gem Sockets too) back onto
+	-- Blizzard's bar when a vehicle bar goes away; put them back in our layout afterwards
+	if(not WIIIUI_microButtonsHooked and VehicleMenuBar_MoveMicroButtons)then
+		WIIIUI_microButtonsHooked = true
+		hooksecurefunc("VehicleMenuBar_MoveMicroButtons", function(skinName)
+			if(not skinName)then
+				AlignMicroButtons()
+			end
+		end)
 	end
 
 end
@@ -3310,8 +3391,12 @@ function AlignShapeshiftButtons()
 
 	alignX = 0
 	count = 0
-	for i=0, 10, 1 do
+	-- HoT: the stance/aura bar has NUM_SHAPESHIFT_SLOTS (15) buttons; stop before a missing one
+	for i=0, (NUM_SHAPESHIFT_SLOTS or 10) - 1, 1 do
 		button = _G['ShapeshiftButton'..i+1]
+		if(button == nil)then
+			break
+		end
 
 		if(i+1 == 1)then
 			button:SetPoint("BOTTOMLEFT", ShapeshiftBarFrame, "BOTTOMLEFT", 10, 3)
@@ -3359,6 +3444,7 @@ function AlignShapeshiftButtons()
 		ShapeshiftBarFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", wc3UI_Options.uiScale*1.474 - (alignX/2), wc3UI_Options.uiScale*0.5257)
 
 	elseif(shapeshiftPosOption == 4) then
+		button = ShapeshiftButton1 -- HoT: the loop can now end on a missing button (nil); all are the same width
 		if(count == 1)then
 			ShapeshiftBarFrame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOM", -(count *button:GetWidth()), wc3UI_Options.uiScale*0.5407)
 		else
@@ -3367,6 +3453,19 @@ function AlignShapeshiftButtons()
 
 	elseif(shapeshiftPosOption == 5)then
 		ShapeshiftBarFrame:Hide()
+	end
+
+	-- HoT: HoT puts the totem bar on top of the stance/aura bar, but its slide adds the bottom-left
+	-- action bar's offset (MULTICASTACTIONBAR_YPOS) as well. Our aura bar doesn't move with the
+	-- action bars, so keep the totem bar flush on top of it.
+	if(MultiCastActionBarFrame and not WIIIUI_totemHooked)then
+		WIIIUI_totemHooked = true
+		MultiCastActionBarFrame:HookScript("OnUpdate", function(self)
+			local point, relTo, relPoint, x, y = self:GetPoint()
+			if(relTo == ShapeshiftBarFrame and y ~= 0 and not InCombatLockdown())then
+				self:SetPoint(point, relTo, relPoint, x, 0)
+			end
+		end)
 	end
 
 	-- Ugly fix
@@ -5183,6 +5282,9 @@ end
 
 
 -- Overwrite Blizzard functions
+-- HoT: HoT's own PlayerFrame_Update already blanks the level text and also sends a HoT server
+-- request; replacing it would drop that request, so only stock clients get this override.
+if(not SendClientRequest)then
 function PlayerFrame_Update ()
 	if ( UnitExists("player") ) then
 		PlayerLevelText:SetText("");
@@ -5192,4 +5294,5 @@ function PlayerFrame_Update ()
 		PlayerFrame_UpdatePlaytime();
 		PlayerFrame_UpdateLayout();
 	end
+end
 end
